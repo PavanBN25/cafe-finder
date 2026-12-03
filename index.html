@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cafe Finder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
+<style>
+/* Cafe Finder. Data: OpenStreetMap (Nominatim / Photon geocoding, Overpass cafes),
+   CARTO map tiles, OSRM driving routes. Favorites + notes live in this browser's localStorage. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#17110d);--panel:light-dark(#ffffff,#1e1712);--ink:light-dark(#24160e,#f3ebe4);
+--soft:light-dark(#6f5d52,#b8a89c);--line:light-dark(#eadfd6,#3a2d24);--tint:light-dark(#f7f1ec,#261d17);
+--bean:#4a2a1a;--bean2:#6b3e26;--accent:#1f6feb;--fav:#e2a100;--danger:#c2410c}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--accent)}
+.app{display:grid;grid-template-columns:420px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100%}
+header{grid-column:1/-1;background:var(--bean);color:#fff;padding:12px max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));padding-top:calc(12px + env(safe-area-inset-top,0px));display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+header h1{font:600 24px/1.05 Outfit,sans-serif;letter-spacing:-.02em;margin:0;display:flex;gap:10px;align-items:center;white-space:nowrap}
+header h1 svg{flex:none}
+form.home{display:flex;flex-wrap:wrap;gap:8px;flex:1;min-width:260px}
+form.home input{flex:1 1 220px;padding:10px 12px;border-radius:10px;border:1px solid transparent;background:#fff;color:#24160e;font-size:16px}
+form.home select{padding:10px;border-radius:10px;border:0;background:#fff;color:#24160e;font-size:15px}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:8px 12px;cursor:pointer;min-height:40px;display:inline-flex;gap:6px;align-items:center;text-decoration:none;color:var(--ink);white-space:nowrap}
+.btn:hover{background:var(--tint)}
+.btn.primary{background:#f3c98b;color:#2a170b;border-color:#f3c98b;font-weight:600}
+.btn.primary:hover{background:#f7d7a6}
+.btn.blue{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+.side{display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--panel);min-height:0}
+.status{padding:10px 16px;border-bottom:1px solid var(--line);color:var(--soft);font-size:14px}
+.status b{color:var(--ink)}
+.status.err{color:var(--danger)}
+.tabs{display:flex;gap:4px;padding:10px 16px 0}
+.tab{border:0;background:none;padding:8px 12px;border-radius:8px 8px 0 0;cursor:pointer;color:var(--soft);font-weight:600;border-bottom:2px solid transparent}
+.tab[aria-selected=true]{color:var(--ink);border-bottom-color:var(--bean2)}
+.tools{display:flex;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tools input{flex:1 1 150px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px}
+.tools select{padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.list{overflow:auto;flex:1;min-height:0}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:12px 16px;border-bottom:1px solid var(--line);cursor:pointer}
+.item:hover,.item.sel{background:var(--tint)}
+.item .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .meta{color:var(--soft);font-size:13px;grid-column:1}
+.item .d{font:600 15px Outfit,sans-serif;white-space:nowrap;text-align:right}
+.item .flags{grid-column:2;text-align:right;font-size:13px;color:var(--soft)}
+.star{border:0;background:none;cursor:pointer;font-size:20px;line-height:1;color:var(--soft);padding:4px;min-width:36px;min-height:36px}
+.star.on{color:var(--fav)}
+.more{padding:14px 16px}
+.empty{padding:28px 20px;color:var(--soft)}
+.empty h2{font:600 22px/1.1 Outfit,sans-serif;color:var(--ink);margin:0 0 8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.detail{border-top:2px solid var(--bean2);background:var(--panel);padding:14px 16px 16px;max-height:58%;overflow:auto}
+.detail h2{font:600 22px/1.1 Outfit,sans-serif;margin:0;letter-spacing:-.01em}
+.dhead{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:10px 0;font-size:14px}
+.dl dt{color:var(--soft)}.dl dd{margin:0;overflow-wrap:anywhere}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.route{background:var(--tint);border-radius:10px;padding:8px 12px;font-size:14px;margin:6px 0}
+textarea{width:100%;min-height:84px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg);font-size:16px;resize:vertical}
+.small{font-size:13px;color:var(--soft)}
+.x{border:0;background:none;font-size:22px;cursor:pointer;color:var(--soft);padding:0 4px}
+#map{height:100%;background:var(--tint)}
+.foot{display:flex;gap:8px;flex-wrap:wrap;padding:10px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--soft);align-items:center}
+.foot .btn{min-height:34px;padding:4px 10px;font-size:13px}
+.pin{width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:var(--bean2);border:2px solid #fff;box-shadow:0 1px 3px #0006}
+.pin.fav{background:var(--fav)}.pin.sel{background:var(--accent)}
+.homepin{width:30px;height:30px;border-radius:8px;background:#111;border:3px solid #fff;box-shadow:0 1px 4px #0007;display:grid;place-items:center}
+.cl{width:40px;height:40px;border-radius:50%;background:color-mix(in srgb,var(--bean2) 88%,transparent);color:#fff;border:3px solid #fff;display:grid;place-items:center;font:600 13px Outfit,sans-serif;box-shadow:0 1px 4px #0006}
+.cl.big{width:48px;height:48px;font-size:14px;background:var(--bean)}
+.leaflet-popup-content{font:14px/1.4 Inter,sans-serif}
+@media(max-width:800px){
+ body{overflow:auto}
+ .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 42vh auto;height:auto;min-height:100%}
+ .mapwrap{grid-row:2;position:sticky;top:0;z-index:2}
+ .side{grid-row:3;border-right:0}
+ .list{overflow:visible}
+ .detail{max-height:none;order:1;border-bottom:1px solid var(--line)}
+ .status{order:0}.tabs{order:2}.tools{order:3}.list{order:4}.foot{order:5}
+}
+</style>
+</head>
+<body>
+<div class="app">
+ <header>
+  <h1><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M4 11h16v6a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7z" fill="#f3c98b"/><path d="M20 13h2a3 3 0 0 1 0 6h-2.5" fill="none" stroke="#f3c98b" stroke-width="2"/><path d="M9 3c-1 2 1 3 0 5M14 3c-1 2 1 3 0 5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".7"/></svg>Cafe Finder</h1>
+  <form class="home" id="homeForm">
+   <input id="addr" placeholder="Home address, city or ZIP" autocomplete="street-address" aria-label="Home address">
+   <select id="radius" aria-label="Radius">
+    <option value="5">5 mi</option><option value="10">10 mi</option><option value="25">25 mi</option><option value="50" selected>50 mi</option>
+   </select>
+   <button class="btn primary" id="go">Find cafes</button>
+  </form>
+ </header>
+ <aside class="side">
+  <div class="status" id="status">Enter a home address to start.</div>
+  <div class="tabs" role="tablist">
+   <button class="tab" role="tab" id="tabNear" aria-selected="true">Nearby <span id="nCount"></span></button>
+   <button class="tab" role="tab" id="tabSaved" aria-selected="false">Saved <span id="sCount"></span></button>
+  </div>
+  <div class="tools">
+   <input id="q" placeholder="Filter by name, street, cuisine" aria-label="Filter">
+   <select id="sort" aria-label="Sort"><option value="dist">Nearest</option><option value="name">A to Z</option></select>
+  </div>
+  <div class="list" id="list"></div>
+  <div class="detail" id="detail" hidden></div>
+  <div class="foot">
+   Backup favorites &amp; notes:
+   <button class="btn" id="exp">Export</button>
+   <label class="btn">Import<input type="file" id="imp" accept=".json,application/json" hidden></label>
+  </div>
+ </aside>
+ <div class="mapwrap"><div id="map"></div></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
+<script>
+{
+const KEY='cafeFinder.v1', MI=1609.344, PAGE=150;
+const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl=u=>{u=String(u||'').trim();if(/^www\./i.test(u))u='https://'+u;return /^https?:\/\//i.test(u)?u:''};
+
+let store={home:null,favs:{},notes:{}};
+try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s)store={...store,...s}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}};
+
+let cafes=[], shown=PAGE, tab='near', selId=null, routeLayer=null, homeMarker=null;
+
+// ---------- map ----------
+const map=L.map('map',{zoomControl:true}).setView([47.55,-122.1],9);
+const dark=matchMedia('(prefers-color-scheme: dark)').matches;
+L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark?'dark_all':'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`,{
+ maxZoom:19,subdomains:'abcd',
+ attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'}).addTo(map);
+const cluster=L.markerClusterGroup({maxClusterRadius:45,showCoverageOnHover:false,
+ iconCreateFunction:cl=>{const n=cl.getChildCount();return L.divIcon({className:'',html:`<div class="cl${n>50?' big':''}">${n}</div>`,iconSize:n>50?[48,48]:[40,40]})}});
+map.addLayer(cluster);
+const pinIcon=cls=>L.divIcon({className:'',html:`<div class="pin ${cls}"></div>`,iconSize:[26,26],iconAnchor:[13,26],popupAnchor:[0,-24]});
+const homeIcon=L.divIcon({className:'',html:'<div class="homepin"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8 8 2l6 6v6H10v-4H6v4H2z" fill="#fff"/></svg></div>',iconSize:[30,30],iconAnchor:[15,15]});
+let markers={};
+
+// ---------- helpers ----------
+function hav(a,b,c,d){const r=x=>x*Math.PI/180,R=3958.8;const dl=r(c-a),dn=r(d-b);const h=Math.sin(dl/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function addrOf(t){const l1=[t['addr:housenumber'],t['addr:street']].filter(Boolean).join(' ');return [l1,t['addr:city']].filter(Boolean).join(', ')}
+function setStatus(html,err){const s=$('status');s.innerHTML=html;s.classList.toggle('err',!!err)}
+function fmtMi(m){return m<10?m.toFixed(1)+' mi':Math.round(m)+' mi'}
+function toCafe(e){const t=e.tags||{};const lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;
+ return {id:e.type+'/'+e.id,name:t.name||t.brand||'Unnamed cafe',lat,lon,tags:t,addr:addrOf(t)}}
+
+// ---------- data ----------
+async function geocode(q){
+ try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q='+encodeURIComponent(q),{headers:{'Accept':'application/json'}});
+  if(r.ok){const j=await r.json();if(j[0])return {label:j[0].display_name,lat:+j[0].lat,lon:+j[0].lon}}}catch(e){}
+ const r=await fetch('https://photon.komoot.io/api/?limit=1&q='+encodeURIComponent(q));
+ if(!r.ok)throw new Error('Address lookup failed');
+ const f=(await r.json()).features?.[0];if(!f)return null;const p=f.properties;
+ return {label:[p.name,p.street,p.city,p.state,p.country].filter(Boolean).join(', '),lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0]};
+}
+async function fetchCafes(h,miles){
+ const q=`[out:json][timeout:90];nwr["amenity"="cafe"](around:${Math.round(miles*MI)},${h.lat},${h.lon});out center tags;`;
+ let lastErr;
+ for(const url of OVERPASS){
+  try{const r=await fetch(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+   if(!r.ok)throw new Error('Overpass '+r.status);
+   const j=await r.json();return j.elements.map(toCafe).filter(c=>c.lat!=null)}catch(e){lastErr=e}
+ }
+ throw lastErr;
+}
+
+async function search(q){
+ const miles=+$('radius').value;
+ $('go').disabled=true;setStatus('Looking up address…');
+ try{
+  const h=await geocode(q);
+  if(!h){setStatus('Could not find that address. Try adding a city and state.',true);return}
+  store.home={...h,query:q,miles};save();
+  placeHome();
+  setStatus(`Searching cafes within <b>${miles} miles</b>… large areas can take 20–40 seconds.`);
+  const list=await fetchCafes(h,miles);
+  cafes=list.map(c=>({...c,dist:hav(h.lat,h.lon,c.lat,c.lon)})).filter(c=>c.dist<=miles);
+  shown=PAGE;selId=null;clearRoute();$('detail').hidden=true;
+  drawMarkers();render();
+  setStatus(`<b>${cafes.length.toLocaleString()} cafes</b> within ${miles} mi of ${esc(h.label.split(',').slice(0,3).join(','))}. Distances are straight-line.`);
+  if(cafes.length)map.fitBounds(L.latLngBounds(cafes.map(c=>[c.lat,c.lon])).extend([h.lat,h.lon]),{padding:[30,30]});
+ }catch(e){setStatus('The cafe service is busy or unreachable. Wait a minute and try again. ('+esc(e.message)+')',true)}
+ finally{$('go').disabled=false}
+}
+
+// ---------- map drawing ----------
+function placeHome(){
+ const h=store.home;if(!h)return;
+ if(homeMarker)homeMarker.remove();
+ homeMarker=L.marker([h.lat,h.lon],{icon:homeIcon,zIndexOffset:1000}).addTo(map).bindTooltip('Home');
+ map.setView([h.lat,h.lon],11);
+}
+function pinCls(id){return id===selId?'sel':store.favs[id]?'fav':''}
+function drawMarkers(){
+ cluster.clearLayers();markers={};
+ const all=[...cafes];
+ for(const f of Object.values(store.favs))if(!cafes.some(c=>c.id===f.id))all.push(f);
+ for(const c of all){
+  const m=L.marker([c.lat,c.lon],{icon:pinIcon(pinCls(c.id)),title:c.name});
+  m.on('click',()=>select(c.id,false));
+  markers[c.id]=m;cluster.addLayer(m);
+ }
+}
+function refreshPin(id){const m=markers[id];if(m)m.setIcon(pinIcon(pinCls(id)))}
+
+// ---------- list ----------
+function savedList(){
+ const ids=new Set([...Object.keys(store.favs),...Object.keys(store.notes).filter(k=>store.notes[k].text)]);
+ return [...ids].map(id=>{const live=cafes.find(c=>c.id===id);const s=store.favs[id]||store.notes[id]||{};
+  const c=live||{id,name:s.name||'Cafe',lat:s.lat,lon:s.lon,addr:s.addr||'',tags:s.tags||{}};
+  if(c.dist==null&&store.home&&c.lat!=null)c.dist=hav(store.home.lat,store.home.lon,c.lat,c.lon);return c});
+}
+function render(){
+ const q=$('q').value.trim().toLowerCase();
+ let rows=tab==='near'?cafes:savedList();
+ if(q)rows=rows.filter(c=>(c.name+' '+c.addr+' '+(c.tags.cuisine||'')+' '+(c.tags.brand||'')).toLowerCase().includes(q));
+ rows=[...rows].sort($('sort').value==='name'?(a,b)=>a.name.localeCompare(b.name):(a,b)=>(a.dist??1e9)-(b.dist??1e9));
+ $('nCount').textContent=cafes.length?`(${cafes.length})`:'';
+ const sc=savedList().length;$('sCount').textContent=sc?`(${sc})`:'';
+ const el=$('list');
+ if(!rows.length){
+  el.innerHTML=tab==='saved'
+   ?'<div class="empty"><h2>Nothing saved yet</h2>Tap the star on a cafe to favorite it, or write a note. They stay in this browser.</div>'
+   :cafes.length?'<div class="empty">No cafes match that filter.</div>'
+   :`<div class="empty"><h2>Find cafes near home</h2>Type your home address above. You'll get every cafe within the radius on the map, nearest first, with directions from home.<div class="chips">${['Seattle, WA','Bellevue, WA','Kent, WA','Redmond, WA'].map(s=>`<button class="btn ex">${s}</button>`).join('')}</div></div>`;
+  el.querySelectorAll('.ex').forEach(b=>b.onclick=()=>{$('addr').value=b.textContent;search(b.textContent)});
+  return;
+ }
+ const vis=rows.slice(0,shown);
+ el.innerHTML=vis.map(c=>{const t=c.tags,note=store.notes[c.id]?.text,fav=!!store.favs[c.id];
+  const meta=[c.addr,t.cuisine&&t.cuisine.replace(/;/g,', ').replace(/_/g,' ')].filter(Boolean).join(' · ')||'No address listed';
+  return `<div class="item${c.id===selId?' sel':''}" data-id="${esc(c.id)}">
+   <div class="nm">${esc(c.name)}</div><div class="d">${c.dist!=null?fmtMi(c.dist):''}</div>
+   <div class="meta">${esc(meta)}${note?' · 📝 note':''}${safeUrl(t['website:menu']||t['menu:url'])?' · menu':''}</div>
+   <div class="flags"><button class="star${fav?' on':''}" data-star="${esc(c.id)}" aria-label="Favorite">${fav?'★':'☆'}</button></div></div>`}).join('')
+  +(rows.length>shown?`<div class="more"><button class="btn" id="more">Show ${Math.min(PAGE,rows.length-shown)} more of ${rows.length-shown} remaining</button></div>`:'');
+ el.querySelectorAll('.item').forEach(n=>n.onclick=e=>{if(!e.target.closest('.star'))select(n.dataset.id,true)});
+ el.querySelectorAll('[data-star]').forEach(b=>b.onclick=()=>toggleFav(b.dataset.star));
+ const mb=$('more');if(mb)mb.onclick=()=>{shown+=PAGE;render()};
+}
+function findCafe(id){return cafes.find(c=>c.id===id)||savedList().find(c=>c.id===id)}
+function toggleFav(id){
+ const c=findCafe(id);if(!c)return;
+ if(store.favs[id])delete store.favs[id];
+ else store.favs[id]={id,name:c.name,lat:c.lat,lon:c.lon,addr:c.addr,tags:c.tags,saved:Date.now()};
+ save();refreshPin(id);render();
+ const ds=$('dStar');if(selId===id&&ds){const on=!!store.favs[id];ds.classList.toggle('on',on);ds.textContent=on?'★':'☆'}
+}
+
+// ---------- detail ----------
+function select(id,fly){
+ const prev=selId;selId=id;refreshPin(prev);
+ const c=findCafe(id);if(!c)return;
+ if(!markers[id]){drawMarkers()}refreshPin(id);
+ clearRoute();showDetail(c);render();
+ if(matchMedia('(max-width:800px)').matches)$('detail').scrollIntoView({block:'start',behavior:'smooth'});
+ if(fly)map.setView([c.lat,c.lon],Math.max(map.getZoom(),15));
+ const m=markers[id];if(m)cluster.zoomToShowLayer(m,()=>m.bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.addr)}`).openPopup());
+}
+function showDetail(c){
+ const t=c.tags||{},h=store.home;
+ const web=safeUrl(t.website||t['contact:website']||t.url);
+ const menu=safeUrl(t['website:menu']||t['menu:url']||t.menu);
+ const city=t['addr:city']||(h?.label||'').split(',')[1]||'';
+ const menuSearch='https://www.google.com/search?q='+encodeURIComponent(`${c.name} ${city} menu`);
+ const g=h?`https://www.google.com/maps/dir/?api=1&origin=${h.lat},${h.lon}&destination=${c.lat},${c.lon}&travelmode=driving`:`https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}`;
+ const apple=h?`https://maps.apple.com/?saddr=${h.lat},${h.lon}&daddr=${c.lat},${c.lon}&dirflg=d`:'';
+ const rows=[['Address',c.addr],['Distance',c.dist!=null?fmtMi(c.dist)+' straight-line from home':''],['Hours',t.opening_hours],['Phone',t.phone||t['contact:phone']],
+  ['Serves',[t.cuisine,t.diet_vegan==='yes'&&'vegan options',t['diet:vegan']==='yes'&&'vegan options',t.internet_access&&t.internet_access!=='no'&&'wifi',t.outdoor_seating==='yes'&&'outdoor seating'].filter(Boolean).join(', ').replace(/;/g,', ').replace(/_/g,' ')]].filter(r=>r[1]);
+ const fav=!!store.favs[c.id],note=store.notes[c.id]?.text||'';
+ const d=$('detail');d.hidden=false;
+ d.innerHTML=`<div class="dhead"><h2>${esc(c.name)}</h2><span><button class="star${fav?' on':''}" id="dStar" aria-label="Favorite">${fav?'★':'☆'}</button><button class="x" id="dClose" aria-label="Close">×</button></span></div>
+  <dl class="dl">${rows.map(r=>`<dt>${r[0]}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl>
+  <div class="acts">
+   ${h?'<button class="btn blue" id="dRoute">Show route from home</button>':''}
+   <a class="btn" href="${esc(g)}" target="_blank" rel="noopener">Google Maps directions ↗</a>
+   ${apple?`<a class="btn" href="${esc(apple)}" target="_blank" rel="noopener">Apple Maps ↗</a>`:''}
+  </div>
+  <div id="dRouteOut"></div>
+  <div class="acts">
+   ${menu?`<a class="btn" href="${esc(menu)}" target="_blank" rel="noopener">Menu ↗</a>`:''}
+   ${web?`<a class="btn" href="${esc(web)}" target="_blank" rel="noopener">Website ↗</a>`:''}
+   ${!menu?`<a class="btn" href="${esc(menuSearch)}" target="_blank" rel="noopener">Search for menu ↗</a>`:''}
+  </div>
+  ${!menu?`<div class="small">${web?'No menu link in the map data; the website usually has one.':'No menu or website in the map data, so this searches the web for it.'}</div>`:''}
+  <label class="small" for="dNote" style="display:block;margin-top:12px">Your notes</label>
+  <textarea id="dNote" placeholder="Favorite drink, parking, wifi, who to bring…">${esc(note)}</textarea>
+  <div class="small" id="dSaved">${store.notes[c.id]?.updated?'Saved '+new Date(store.notes[c.id].updated).toLocaleString():'Notes save automatically in this browser.'}</div>`;
+ $('dClose').onclick=()=>{d.hidden=true;const p=selId;selId=null;refreshPin(p);clearRoute();render()};
+ $('dStar').onclick=()=>toggleFav(c.id);
+ if(h)$('dRoute').onclick=()=>route(c);
+ let tmr;$('dNote').oninput=e=>{clearTimeout(tmr);tmr=setTimeout(()=>{const v=e.target.value;
+  if(v.trim())store.notes[c.id]={text:v,updated:Date.now(),name:c.name,lat:c.lat,lon:c.lon,addr:c.addr,tags:c.tags};else delete store.notes[c.id];
+  save();$('dSaved').textContent=v.trim()?'Saved '+new Date().toLocaleTimeString():'Note cleared';render()},400)};
+}
+function clearRoute(){if(routeLayer){routeLayer.remove();routeLayer=null}}
+async function route(c){
+ const h=store.home,out=$('dRouteOut');out.innerHTML='<div class="route">Getting driving route…</div>';
+ try{const r=await fetch(`https://router.project-osrm.org/route/v1/driving/${h.lon},${h.lat};${c.lon},${c.lat}?overview=full&geometries=geojson&steps=true`);
+  const j=await r.json();if(j.code!=='Ok')throw new Error(j.message||j.code);
+  const rt=j.routes[0];clearRoute();
+  routeLayer=L.geoJSON(rt.geometry,{style:{color:'#1f6feb',weight:5,opacity:.85}}).addTo(map);
+  map.fitBounds(routeLayer.getBounds(),{padding:[40,40]});
+  const steps=rt.legs[0].steps.filter(s=>s.name||s.maneuver.type==='arrive').slice(0,40);
+  out.innerHTML=`<div class="route"><b>${(rt.distance/MI).toFixed(1)} mi · about ${Math.round(rt.duration/60)} min</b> driving, without live traffic.
+   <details style="margin-top:6px"><summary>Turn-by-turn</summary><ol style="padding-left:18px;margin:6px 0">${steps.map(s=>`<li>${esc((s.maneuver.modifier?s.maneuver.type+' '+s.maneuver.modifier:s.maneuver.type).replace('depart','start').replace('arrive','arrive'))}${s.name?' on '+esc(s.name):''} <span class="small">${(s.distance/MI).toFixed(1)} mi</span></li>`).join('')}</ol></details></div>`;
+ }catch(e){out.innerHTML='<div class="route">Route service is unavailable right now. Use the Google Maps button instead.</div>'}
+}
+
+// ---------- backup ----------
+$('exp').onclick=()=>{const b=new Blob([JSON.stringify({favs:store.favs,notes:store.notes,home:store.home},null,1)],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='cafe-finder-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+$('imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ try{const j=JSON.parse(await f.text());Object.assign(store.favs,j.favs||{});Object.assign(store.notes,j.notes||{});if(!store.home&&j.home)store.home=j.home;save();drawMarkers();render();setStatus('Imported favorites and notes.')}
+ catch(err){setStatus('That file is not a Cafe Finder backup.',true)}e.target.value=''};
+
+// ---------- wiring ----------
+$('homeForm').onsubmit=e=>{e.preventDefault();const q=$('addr').value.trim();if(q)search(q)};
+$('q').oninput=()=>{shown=PAGE;render()};$('sort').onchange=render;
+const setTab=t=>{tab=t;$('tabNear').setAttribute('aria-selected',t==='near');$('tabSaved').setAttribute('aria-selected',t==='saved');shown=PAGE;render()};
+$('tabNear').onclick=()=>setTab('near');$('tabSaved').onclick=()=>setTab('saved');
+
+drawMarkers();render();
+if(store.home){$('addr').value=store.home.query||'';if(store.home.miles)$('radius').value=store.home.miles;placeHome();search(store.home.query||`${store.home.lat},${store.home.lon}`)}
+}
+</script>
+</body>
+</html>
