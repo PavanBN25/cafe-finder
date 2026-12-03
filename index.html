@@ -74,6 +74,7 @@ textarea{width:100%;min-height:84px;border:1px solid var(--line);border-radius:1
 .homepin{width:30px;height:30px;border-radius:8px;background:#111;border:3px solid #fff;box-shadow:0 1px 4px #0007;display:grid;place-items:center}
 .cl{width:40px;height:40px;border-radius:50%;background:color-mix(in srgb,var(--bean2) 88%,transparent);color:#fff;border:3px solid #fff;display:grid;place-items:center;font:600 13px Outfit,sans-serif;box-shadow:0 1px 4px #0006}
 .cl.big{width:48px;height:48px;font-size:14px;background:var(--bean)}
+@media(prefers-color-scheme:dark){.leaflet-tile-pane{filter:invert(.9) hue-rotate(180deg) brightness(.95) contrast(.9)}}
 .leaflet-popup-content{font:14px/1.4 Inter,sans-serif}
 @media(max-width:800px){
  body{overflow:auto}
@@ -123,7 +124,9 @@ textarea{width:100%;min-height:84px;border:1px solid var(--line);border-radius:1
 <script>
 {
 const KEY='cafeFinder.v1', MI=1609.344, PAGE=150;
-const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+async function fetchT(url,opts={},ms=20000){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);
+ try{return await fetch(url,{...opts,signal:c.signal})}catch(e){throw new Error(e.name==='AbortError'?'timed out':e.message)}finally{clearTimeout(t)}}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl=u=>{u=String(u||'').trim();if(/^www\./i.test(u))u='https://'+u;return /^https?:\/\//i.test(u)?u:''};
@@ -136,10 +139,8 @@ let cafes=[], shown=PAGE, tab='near', selId=null, routeLayer=null, homeMarker=nu
 
 // ---------- map ----------
 const map=L.map('map',{zoomControl:true}).setView([47.55,-122.1],9);
-const dark=matchMedia('(prefers-color-scheme: dark)').matches;
-L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark?'dark_all':'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`,{
- maxZoom:19,subdomains:'abcd',
- attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'}).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,
+ attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
 const cluster=L.markerClusterGroup({maxClusterRadius:45,showCoverageOnHover:false,
  iconCreateFunction:cl=>{const n=cl.getChildCount();return L.divIcon({className:'',html:`<div class="cl${n>50?' big':''}">${n}</div>`,iconSize:n>50?[48,48]:[40,40]})}});
 map.addLayer(cluster);
@@ -157,20 +158,22 @@ function toCafe(e){const t=e.tags||{};const lat=e.lat??e.center?.lat,lon=e.lon??
 
 // ---------- data ----------
 async function geocode(q){
- try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q='+encodeURIComponent(q),{headers:{'Accept':'application/json'}});
+ try{const r=await fetchT('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q='+encodeURIComponent(q),{headers:{'Accept':'application/json'}});
   if(r.ok){const j=await r.json();if(j[0])return {label:j[0].display_name,lat:+j[0].lat,lon:+j[0].lon}}}catch(e){}
- const r=await fetch('https://photon.komoot.io/api/?limit=1&q='+encodeURIComponent(q));
+ const r=await fetchT('https://photon.komoot.io/api/?limit=1&q='+encodeURIComponent(q));
  if(!r.ok)throw new Error('Address lookup failed');
  const f=(await r.json()).features?.[0];if(!f)return null;const p=f.properties;
  return {label:[p.name,p.street,p.city,p.state,p.country].filter(Boolean).join(', '),lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0]};
 }
 async function fetchCafes(h,miles){
- const q=`[out:json][timeout:90];nwr["amenity"="cafe"](around:${Math.round(miles*MI)},${h.lat},${h.lon});out center tags;`;
- let lastErr;
+ const q=`[out:json][timeout:60];nwr["amenity"="cafe"](around:${Math.round(miles*MI)},${h.lat},${h.lon});out center tags;`;
+ const wait=miles>25?45000:25000;let lastErr,n=0;
  for(const url of OVERPASS){
-  try{const r=await fetch(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});
-   if(!r.ok)throw new Error('Overpass '+r.status);
-   const j=await r.json();return j.elements.map(toCafe).filter(c=>c.lat!=null)}catch(e){lastErr=e}
+  if(n++)setStatus(`Cafe server ${n-1} was slow (${esc(lastErr?.message||'')}), trying server ${n} of ${OVERPASS.length}…`);
+  try{const r=await fetchT(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}},wait);
+   if(!r.ok)throw new Error('error '+r.status);
+   const j=await r.json();if(!Array.isArray(j.elements))throw new Error('bad reply');
+   return j.elements.map(toCafe).filter(c=>c.lat!=null)}catch(e){lastErr=e}
  }
  throw lastErr;
 }
@@ -307,7 +310,7 @@ function showDetail(c){
 function clearRoute(){if(routeLayer){routeLayer.remove();routeLayer=null}}
 async function route(c){
  const h=store.home,out=$('dRouteOut');out.innerHTML='<div class="route">Getting driving route…</div>';
- try{const r=await fetch(`https://router.project-osrm.org/route/v1/driving/${h.lon},${h.lat};${c.lon},${c.lat}?overview=full&geometries=geojson&steps=true`);
+ try{const r=await fetchT(`https://router.project-osrm.org/route/v1/driving/${h.lon},${h.lat};${c.lon},${c.lat}?overview=full&geometries=geojson&steps=true`);
   const j=await r.json();if(j.code!=='Ok')throw new Error(j.message||j.code);
   const rt=j.routes[0];clearRoute();
   routeLayer=L.geoJSON(rt.geometry,{style:{color:'#1f6feb',weight:5,opacity:.85}}).addTo(map);

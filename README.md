@@ -6,4 +6,4 @@ favorites and notes (saved in your browser, with export/import backup).
 
 Live: https://pavanbn25.github.io/cafe-finder/
 
-Data: OpenStreetMap (Nominatim/Photon geocoding, Overpass cafes), CARTO tiles, OSRM routing. No API keys.
+Data: OpenStreetMap (Nominatim/Photon geocoding, Overpass cafes), OpenStreetMap tiles, OSRM routing. No API keys.
