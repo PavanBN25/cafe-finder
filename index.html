@@ -38,6 +38,7 @@ form.home .rad span{font-size:15px;color:#6f5d52}
 .side{display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--panel);min-height:0}
 .status{padding:10px 16px;border-bottom:1px solid var(--line);color:var(--soft);font-size:14px}
 .status b{color:var(--ink)}
+.lnk{border:0;background:none;padding:0;color:var(--accent);text-decoration:underline;cursor:pointer;font-size:inherit}
 .status.err{color:var(--danger)}
 .tabs{display:flex;gap:4px;padding:10px 16px 0}
 .tab{border:0;background:none;padding:8px 12px;border-radius:8px 8px 0 0;cursor:pointer;color:var(--soft);font-weight:600;border-bottom:2px solid transparent}
@@ -167,17 +168,26 @@ async function geocode(q){
  const f=(await r.json()).features?.[0];if(!f)return null;const p=f.properties;
  return {label:[p.name,p.street,p.city,p.state,p.country].filter(Boolean).join(', '),lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0]};
 }
+const CKEY='cafeFinder.cache.v2',DAY=864e5;
+function cacheGet(h,miles){try{const c=JSON.parse(localStorage.getItem(CKEY)||'[]');
+ return c.find(e=>Date.now()-e.t<DAY&&Math.abs(e.lat-h.lat)<1e-4&&Math.abs(e.lon-h.lon)<1e-4&&e.miles>=miles)||null}catch(e){return null}}
+function cachePut(h,miles,list){try{let c=JSON.parse(localStorage.getItem(CKEY)||'[]').filter(e=>Date.now()-e.t<DAY&&!(Math.abs(e.lat-h.lat)<1e-4&&Math.abs(e.lon-h.lon)<1e-4));
+ c.unshift({t:Date.now(),lat:h.lat,lon:h.lon,miles,list});c=c.slice(0,3);
+ for(;c.length;c.pop()){try{localStorage.setItem(CKEY,JSON.stringify(c));return}catch(e){}}}catch(e){}}
 async function fetchCafes(h,miles){
- const q=`[out:json][timeout:60];nwr["amenity"="cafe"](around:${Math.round(miles*MI)},${h.lat},${h.lon});out center tags;`;
- const wait=miles>25?45000:25000;let lastErr,n=0;
- for(const url of OVERPASS){
-  if(n++)setStatus(`Cafe server ${n-1} was slow (${esc(lastErr?.message||'')}), trying server ${n} of ${OVERPASS.length}…`);
-  try{const r=await fetchT(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}},wait);
-   if(!r.ok)throw new Error('error '+r.status);
-   const j=await r.json();if(!Array.isArray(j.elements))throw new Error('bad reply');
-   return j.elements.map(toCafe).filter(c=>c.lat!=null)}catch(e){lastErr=e}
- }
- throw lastErr;
+ const R=Math.round(miles*MI),A=`(around:${R},${h.lat},${h.lon})`;
+ const q=`[out:json][timeout:60];(nwr["amenity"="cafe"]${A};nwr["shop"="coffee"]${A};nwr["amenity"~"^(restaurant|fast_food)$"]["cuisine"~"coffee|cafe|tea",i]${A};);out center tags;`;
+ const wait=miles>25?50000:30000,ctrls=[];let done=false;
+ const one=(url,i)=>new Promise((res,rej)=>setTimeout(async()=>{
+  if(done)return rej(new Error('skipped'));
+  if(i)setStatus(`Cafe server ${i} is slow, also asking server ${i+1}…`);
+  const c=new AbortController();ctrls.push(c);const t=setTimeout(()=>c.abort(),wait);
+  try{const r=await fetch(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:c.signal});
+   if(!r.ok)throw new Error('error '+r.status);const j=await r.json();if(!Array.isArray(j.elements))throw new Error('bad reply');res(j.elements)}
+  catch(e){rej(e.name==='AbortError'?new Error('timed out'):e)}finally{clearTimeout(t)}},i*5000));
+ try{const els=await Promise.any(OVERPASS.map(one));done=true;ctrls.forEach(c=>c.abort());
+  const seen=new Set();return els.map(toCafe).filter(c=>c.lat!=null&&!seen.has(c.id)&&seen.add(c.id))}
+ catch(e){done=true;throw new Error('all cafe servers are busy')}
 }
 
 async function search(q){
@@ -192,17 +202,20 @@ async function search(q){
   store.home={label:h.label,lat:h.lat,lon:h.lon,query:q,miles};save();
   placeHome();
   let list;
-  if(lastFetch&&lastFetch.lat===h.lat&&lastFetch.lon===h.lon&&lastFetch.miles>=miles){list=lastFetch.list}
+  const hit=lastFetch&&lastFetch.lat===h.lat&&lastFetch.lon===h.lon&&lastFetch.miles>=miles?lastFetch:cacheGet(h,miles);
+  if(hit){list=hit.list;lastFetch={lat:h.lat,lon:h.lon,miles:hit.miles,list}}
   else{
    setStatus(`Searching cafes within <b>${miles} miles</b>…${miles>10?' large areas can take 20–40 seconds.':''}`);
-   list=await fetchCafes(h,miles);lastFetch={lat:h.lat,lon:h.lon,miles,list};
+   list=await fetchCafes(h,miles);lastFetch={lat:h.lat,lon:h.lon,miles,list};cachePut(h,miles,list);
   }
   cafes=list.map(c=>({...c,dist:hav(h.lat,h.lon,c.lat,c.lon)})).filter(c=>c.dist<=miles);
   shown=PAGE;selId=null;clearRoute();$('detail').hidden=true;
+  const hitNote=hit?' Using saved results. <button class="lnk" id="refresh">Refresh</button>':'';
   if(radiusCircle)radiusCircle.remove();
   radiusCircle=L.circle([h.lat,h.lon],{radius:miles*MI,color:'#6b3e26',weight:1.5,fill:true,fillOpacity:.04,dashArray:'6 6',interactive:false}).addTo(map);
   drawMarkers();render();
-  setStatus(`<b>${cafes.length.toLocaleString()} cafe${cafes.length===1?'':'s'}</b> within ${miles} mi of ${esc(h.label.split(',').slice(0,3).join(','))}. Distances are straight-line.`);
+  setStatus(`<b>${cafes.length.toLocaleString()} cafe${cafes.length===1?'':'s'}</b> within ${miles} mi of ${esc(h.label.split(',').slice(0,3).join(','))}. Distances are straight-line.${hitNote}`);
+  const rb=$('refresh');if(rb)rb.onclick=()=>{lastFetch=null;try{const c=JSON.parse(localStorage.getItem(CKEY)||'[]').filter(e=>!(Math.abs(e.lat-h.lat)<1e-4&&Math.abs(e.lon-h.lon)<1e-4));localStorage.setItem(CKEY,JSON.stringify(c))}catch(e){}search(q)};
   map.fitBounds(radiusCircle.getBounds(),{padding:[20,20]});
  }catch(e){setStatus('The cafe service is busy or unreachable. Wait a minute and try again. ('+esc(e.message)+')',true)}
  finally{$('go').disabled=false}
@@ -253,7 +266,8 @@ function render(){
  }
  const vis=rows.slice(0,shown);
  el.innerHTML=vis.map(c=>{const t=c.tags,note=store.notes[c.id]?.text,fav=!!store.favs[c.id];
-  const meta=[c.addr,t.cuisine&&t.cuisine.replace(/;/g,', ').replace(/_/g,' ')].filter(Boolean).join(' · ')||'No address listed';
+  const kind=t.amenity==='restaurant'?'restaurant':t.amenity==='fast_food'?'quick bite':t.shop==='coffee'?'coffee shop':'';
+  const meta=[c.addr,kind,t.cuisine&&t.cuisine.replace(/;/g,', ').replace(/_/g,' ')].filter(Boolean).join(' · ')||'No address listed';
   return `<div class="item${c.id===selId?' sel':''}" data-id="${esc(c.id)}">
    <div class="nm">${esc(c.name)}</div><div class="d">${c.dist!=null?fmtMi(c.dist):''}</div>
    <div class="meta">${esc(meta)}${note?' · 📝 note':''}${safeUrl(t['website:menu']||t['menu:url'])?' · menu':''}</div>
