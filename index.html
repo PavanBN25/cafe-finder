@@ -26,7 +26,9 @@ header h1{font:600 24px/1.05 Outfit,sans-serif;letter-spacing:-.02em;margin:0;di
 header h1 svg{flex:none}
 form.home{display:flex;flex-wrap:wrap;gap:8px;flex:1;min-width:260px}
 form.home input{flex:1 1 220px;padding:10px 12px;border-radius:10px;border:1px solid transparent;background:#fff;color:#24160e;font-size:16px}
-form.home select{padding:10px;border-radius:10px;border:0;background:#fff;color:#24160e;font-size:15px}
+form.home .rad{display:flex;align-items:center;background:#fff;color:#24160e;border-radius:10px;padding-right:10px}
+form.home .rad input{flex:none;width:4.5em;border:0;background:none;padding:10px 4px 10px 12px;font-size:16px;text-align:right}
+form.home .rad span{font-size:15px;color:#6f5d52}
 .btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:8px 12px;cursor:pointer;min-height:40px;display:inline-flex;gap:6px;align-items:center;text-decoration:none;color:var(--ink);white-space:nowrap}
 .btn:hover{background:var(--tint)}
 .btn.primary{background:#f3c98b;color:#2a170b;border-color:#f3c98b;font-weight:600}
@@ -93,9 +95,8 @@ textarea{width:100%;min-height:84px;border:1px solid var(--line);border-radius:1
   <h1><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M4 11h16v6a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7z" fill="#f3c98b"/><path d="M20 13h2a3 3 0 0 1 0 6h-2.5" fill="none" stroke="#f3c98b" stroke-width="2"/><path d="M9 3c-1 2 1 3 0 5M14 3c-1 2 1 3 0 5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".7"/></svg>Cafe Finder</h1>
   <form class="home" id="homeForm">
    <input id="addr" placeholder="Home address, city or ZIP" autocomplete="street-address" aria-label="Home address">
-   <select id="radius" aria-label="Radius">
-    <option value="5">5 mi</option><option value="10">10 mi</option><option value="25">25 mi</option><option value="50" selected>50 mi</option>
-   </select>
+   <label class="rad" title="Search radius in miles (0.1 to 50)"><input id="radius" type="number" inputmode="decimal" min="0.1" max="50" step="any" value="5" list="radList" aria-label="Search radius in miles"><span>mi</span></label>
+   <datalist id="radList"><option value="0.5"><option value="1"><option value="2"><option value="3"><option value="5"><option value="10"><option value="25"><option value="50"></datalist>
    <button class="btn primary" id="go">Find cafes</button>
   </form>
  </header>
@@ -135,6 +136,7 @@ let store={home:null,favs:{},notes:{}};
 try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s)store={...store,...s}}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}};
 
+let lastFetch=null, radiusCircle=null;
 let cafes=[], shown=PAGE, tab='near', selId=null, routeLayer=null, homeMarker=null;
 
 // ---------- map ----------
@@ -179,20 +181,29 @@ async function fetchCafes(h,miles){
 }
 
 async function search(q){
- const miles=+$('radius').value;
- $('go').disabled=true;setStatus('Looking up address…');
+ const miles=Math.round(parseFloat($('radius').value)*100)/100;
+ if(!(miles>=0.1&&miles<=50)){setStatus('Enter a search distance between 0.1 and 50 miles.',true);$('radius').focus();return}
+ $('radius').value=miles;
+ $('go').disabled=true;
  try{
-  const h=await geocode(q);
+  let h=store.home&&store.home.query===q?store.home:null;
+  if(!h){setStatus('Looking up address…');h=await geocode(q)}
   if(!h){setStatus('Could not find that address. Try adding a city and state.',true);return}
-  store.home={...h,query:q,miles};save();
+  store.home={label:h.label,lat:h.lat,lon:h.lon,query:q,miles};save();
   placeHome();
-  setStatus(`Searching cafes within <b>${miles} miles</b>… large areas can take 20–40 seconds.`);
-  const list=await fetchCafes(h,miles);
+  let list;
+  if(lastFetch&&lastFetch.lat===h.lat&&lastFetch.lon===h.lon&&lastFetch.miles>=miles){list=lastFetch.list}
+  else{
+   setStatus(`Searching cafes within <b>${miles} miles</b>…${miles>10?' large areas can take 20–40 seconds.':''}`);
+   list=await fetchCafes(h,miles);lastFetch={lat:h.lat,lon:h.lon,miles,list};
+  }
   cafes=list.map(c=>({...c,dist:hav(h.lat,h.lon,c.lat,c.lon)})).filter(c=>c.dist<=miles);
   shown=PAGE;selId=null;clearRoute();$('detail').hidden=true;
+  if(radiusCircle)radiusCircle.remove();
+  radiusCircle=L.circle([h.lat,h.lon],{radius:miles*MI,color:'#6b3e26',weight:1.5,fill:true,fillOpacity:.04,dashArray:'6 6',interactive:false}).addTo(map);
   drawMarkers();render();
-  setStatus(`<b>${cafes.length.toLocaleString()} cafes</b> within ${miles} mi of ${esc(h.label.split(',').slice(0,3).join(','))}. Distances are straight-line.`);
-  if(cafes.length)map.fitBounds(L.latLngBounds(cafes.map(c=>[c.lat,c.lon])).extend([h.lat,h.lon]),{padding:[30,30]});
+  setStatus(`<b>${cafes.length.toLocaleString()} cafe${cafes.length===1?'':'s'}</b> within ${miles} mi of ${esc(h.label.split(',').slice(0,3).join(','))}. Distances are straight-line.`);
+  map.fitBounds(radiusCircle.getBounds(),{padding:[20,20]});
  }catch(e){setStatus('The cafe service is busy or unreachable. Wait a minute and try again. ('+esc(e.message)+')',true)}
  finally{$('go').disabled=false}
 }
